@@ -33,7 +33,7 @@ class _TeacherScreenState extends State<TeacherScreen>{
   if(ok!=true)return;
   try{final id=await ApiClient.instance.startSession(selectedCourse!['id'] as int,title.text);await openSession({'sessionId':id,'title':title.text,'status':'active'});await loadSessions();}catch(e){message(e.toString());}
  }
- Future<void> openSession(Map<String,dynamic> s) async {setState(()=>selectedSession=s);await refreshCredential();await loadRecords();timer?.cancel();timer=Timer.periodic(const Duration(seconds:5),(_)=>refreshCredential());}
+ Future<void> openSession(Map<String,dynamic> s) async {timer?.cancel();if(s['status']!='active'){await BleAdvertiser.instance.stop();advertising=false;credential=null;}setState(()=>selectedSession=s);await refreshCredential();await loadRecords();if(s['status']=='active'){timer=Timer.periodic(const Duration(seconds:5),(_)=>refreshCredential());}}
  Future<void> refreshCredential() async {final s=selectedSession;if(s==null||s['status']!='active')return;try{final c=await ApiClient.instance.getCredential(s['sessionId'] as String);if(credential?.beaconCode!=c.beaconCode){await BleAdvertiser.instance.stop();await BleAdvertiser.instance.start(c.beaconCode);advertising=true;}if(mounted)setState(()=>credential=c);}catch(e){if(mounted)setState(()=>info=e.toString());}}
  Future<void> loadRecords() async {final s=selectedSession;if(s==null)return;try{final v=await ApiClient.instance.getAttendance(s['sessionId'] as String);if(mounted)setState(()=>records=v);}catch(e){message(e.toString());}}
  Future<void> stopSession() async {final s=selectedSession;if(s==null)return;try{timer?.cancel();await BleAdvertiser.instance.stop();advertising=false;await ApiClient.instance.stopSession(s['sessionId'] as String);setState(()=>selectedSession={...s,'status':'stopped'});await loadSessions();}catch(e){message(e.toString());}}
@@ -50,7 +50,7 @@ class _TeacherScreenState extends State<TeacherScreen>{
    if(courses.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(20),child:Text('هنوز کلاسی تعریف نکرده‌ای.'))),
    ...courses.map((c)=>Card(child:ListTile(leading:const CircleAvatar(child:Icon(Icons.menu_book)),title:Text(c['title']),subtitle:Text('${c['day']} • ${c['startTime']} تا ${c['endTime']}'),onTap:()=>openCourse(c),trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:()async{if(await confirm('حذف کلاس','جلسه‌ها و حضورهای این کلاس نیز حذف می‌شوند.')){await ApiClient.instance.deleteCourse(c['id'] as int);await loadCourses();}}))))
   ] else ...[
-   Row(children:[IconButton(onPressed:()=>setState(()=>selectedCourse=null),icon:const Icon(Icons.arrow_back)),Expanded(child:Text(selectedCourse!['title'],style:const TextStyle(fontWeight:FontWeight.bold,fontSize:18))),FilledButton.icon(onPressed:startSession,icon:const Icon(Icons.add),label:const Text('جلسه جدید'))]),
+   Row(children:[IconButton(onPressed:()async{timer?.cancel();await BleAdvertiser.instance.stop();if(mounted)setState(()=>{selectedCourse=null,selectedSession=null,credential=null,records=[],advertising=false});},icon:const Icon(Icons.arrow_back)),Expanded(child:Text(selectedCourse!['title'],style:const TextStyle(fontWeight:FontWeight.bold,fontSize:18))),FilledButton.icon(onPressed:startSession,icon:const Icon(Icons.add),label:const Text('جلسه جدید'))]),
    Text('${selectedCourse!['day']} • ${selectedCourse!['startTime']} تا ${selectedCourse!['endTime']}'),
    const SizedBox(height:12),
    if(sessions.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(16),child:Text('هنوز جلسه‌ای ثبت نشده است.'))),
