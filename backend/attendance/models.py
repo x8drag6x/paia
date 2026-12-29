@@ -73,3 +73,15 @@ class Attendance(models.Model):
 
     def __str__(self):
         return f"{self.student_name or self.student or 'Student'} - {self.session_id}"
+
+
+class AttendanceDeviceLock(models.Model):
+    session = models.ForeignKey(AttendanceSession, on_delete=models.CASCADE, related_name="device_locks")
+    device_id = models.CharField(max_length=128)
+    student_number = models.CharField(max_length=32)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["session", "device_id"], name="unique_device_lock_per_session"),
+            models.UniqueConstraint(fields=["session", "student_number"], name="unique_student_number_lock_per_session"),
+        ]
