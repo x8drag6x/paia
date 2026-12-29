@@ -17,8 +17,8 @@ class BleScanner {
   static final BleScanner instance = BleScanner._();
   final FlutterBleCentral _central = FlutterBleCentral();
 
-  Future<BleDetection> waitForBeacon({
-    Duration timeout = const Duration(seconds: 15),
+  Future<List<BleDetection>> findBeacons({
+    Duration timeout = const Duration(seconds: 8),
   }) async {
     if (!await _central.isSupported) {
       throw Exception('این دستگاه از BLE Scanning پشتیبانی نمی‌کند.');
@@ -47,7 +47,7 @@ class BleScanner {
       throw Exception('مجوز یا وضعیت اسکن بلوتوث آماده نیست: $state');
     }
 
-    final completer = Completer<BleDetection>();
+    final detections = <String, BleDetection>{};
     StreamSubscription<ScanResult>? subscription;
 
     try {
@@ -68,9 +68,7 @@ class BleScanner {
             .join()
             .toUpperCase();
 
-        if (!completer.isCompleted) {
-          completer.complete(BleDetection(beaconCode: code, rssi: result.rssi!));
-        }
+        detections[code] = BleDetection(beaconCode: code, rssi: result.rssi ?? -127);
       });
 
       final startState = await _central.start();
@@ -79,12 +77,13 @@ class BleScanner {
         throw Exception('شروع اسکن BLE ناموفق بود: $startState');
       }
 
-      return await completer.future.timeout(
-        timeout,
-        onTimeout: () => throw TimeoutException(
+      await Future<void>.delayed(timeout);
+      if (detections.isEmpty) {
+        throw TimeoutException(
           'سیگنال BLE اپ حضور و غیاب پیدا نشد. بلوتوث را روشن کن و نزدیک استاد شو.',
-        ),
-      );
+        );
+      }
+      return detections.values.toList()..sort((a, b) => b.rssi.compareTo(a.rssi));
     } finally {
       await _central.stop();
       await subscription?.cancel();
