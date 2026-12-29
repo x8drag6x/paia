@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .authentication import DemoBearerAuthentication
-from .models import Attendance, AttendanceSession, Course, UserProfile
+from .models import Attendance, AttendanceDeviceLock, AttendanceSession, Course, UserProfile
 from .permissions import IsTeacher
 
 
@@ -206,12 +206,14 @@ class SubmitAttendanceView(APIView):
             valid = session.credential_expires_at > timezone.now() and hmac.compare_digest(qr_token.encode(), session.qr_token.encode()) and hmac.compare_digest(beacon_code.encode("ascii"), session.beacon_code.encode("ascii"))
             if not valid:
                 return error("کد جلسه منقضی یا نامعتبر است؛ QR جدید را اسکن کن.", status.HTTP_409_CONFLICT)
-            if Attendance.objects.filter(session=session, device_id=device_id).exists():
+            if AttendanceDeviceLock.objects.filter(session=session, device_id=device_id).exists():
                 return error("این گوشی قبلاً در این جلسه حضور خود را ثبت کرده است.", status.HTTP_409_CONFLICT)
-            if Attendance.objects.filter(session=session, student_number=student_number).exists():
+            if AttendanceDeviceLock.objects.filter(session=session, student_number=student_number).exists():
                 return error("این شماره دانشجویی قبلاً در این جلسه ثبت شده است.", status.HTTP_409_CONFLICT)
             try:
-                record = Attendance.objects.create(session=session, student_name=student_name, student_number=student_number, device_id=device_id)
+                with transaction.atomic():
+                    record = Attendance.objects.create(session=session, student_name=student_name, student_number=student_number, device_id=device_id)
+                    AttendanceDeviceLock.objects.create(session=session, device_id=device_id, student_number=student_number)
             except IntegrityError:
                 return error("ثبت حضور تکراری است.", status.HTTP_409_CONFLICT)
 
