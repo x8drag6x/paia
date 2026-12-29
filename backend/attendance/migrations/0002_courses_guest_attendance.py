@@ -29,6 +29,23 @@ class Migration(migrations.Migration):
         migrations.AddField(model_name="attendance", name="student_name", field=models.CharField(blank=True, max_length=120)),
         migrations.AddField(model_name="attendance", name="student_number", field=models.CharField(blank=True, max_length=32)),
         migrations.AddField(model_name="attendance", name="device_id", field=models.CharField(blank=True, max_length=128)),
+        migrations.CreateModel(
+            name="AttendanceDeviceLock",
+            fields=[
+                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ("device_id", models.CharField(max_length=128)),
+                ("student_number", models.CharField(max_length=32)),
+                ("session", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="device_locks", to="attendance.attendancesession")),
+            ],
+        ),
+        migrations.AddConstraint(
+            model_name="attendancedevicelock",
+            constraint=models.UniqueConstraint(fields=("session", "device_id"), name="unique_device_lock_per_session"),
+        ),
+        migrations.AddConstraint(
+            model_name="attendancedevicelock",
+            constraint=models.UniqueConstraint(fields=("session", "student_number"), name="unique_student_number_lock_per_session"),
+        ),
         migrations.AddConstraint(
             model_name="attendance",
             constraint=models.UniqueConstraint(condition=~models.Q(device_id=""), fields=("session", "device_id"), name="unique_device_per_attendance_session"),
