@@ -1,346 +1,74 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-
 import '../models/app_user.dart';
 import '../models/session_credential.dart';
 import '../services/api_client.dart';
 import '../services/ble_advertiser.dart';
 import 'login_screen.dart';
 
-class TeacherScreen extends StatefulWidget {
-  const TeacherScreen({super.key, required this.user});
-
-  final AppUser user;
-
-  @override
-  State<TeacherScreen> createState() => _TeacherScreenState();
-}
-
-class _TeacherScreenState extends State<TeacherScreen> {
-  String? _sessionId;
-  SessionCredential? _credential;
-  Timer? _refreshTimer;
-  Timer? _clockTimer;
-  bool _busy = false;
-  bool _advertising = false;
-  String _status = 'برای شروع کلاس، دکمه زیر را بزن.';
-  String? _error;
-  List<Map<String, dynamic>> _attendanceRecords = [];
-  DateTime _now = DateTime.now();
-
-  Future<void> _startSession() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-      _status = 'در حال ایجاد جلسه...';
-    });
-
-    try {
-      final sessionId = await ApiClient.instance.startSession();
-      _sessionId = sessionId;
-      await _refreshCredential();
-
-      _refreshTimer = Timer.periodic(
-        const Duration(seconds: 5),
-        (_) => _refreshCredentialSilently(),
-      );
-      _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() => _now = DateTime.now());
-      });
-
-      if (mounted) {
-        setState(() {
-          _status = 'جلسه فعال است؛ QR و BLE در حال پخش هستند.';
-        });
-      }
-    } catch (error) {
-      _error = error.toString();
-      _status = 'شروع جلسه ناموفق بود.';
-      await BleAdvertiser.instance.stop();
-      final failedSessionId = _sessionId;
-      if (failedSessionId != null) {
-        try {
-          await ApiClient.instance.stopSession(failedSessionId);
-        } catch (_) {}
-      }
-      _sessionId = null;
-      _credential = null;
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _refreshCredentialSilently() async {
-    try {
-      await _refreshCredential();
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = error.toString();
-          _status = 'دریافت کد جدید از سرور ناموفق بود.';
-        });
-      }
-    }
-  }
-
-  Future<void> _refreshCredential() async {
-    final sessionId = _sessionId;
-    if (sessionId == null) return;
-
-    final credential = await ApiClient.instance.getCredential(sessionId);
-    final oldCode = _credential?.beaconCode;
-
-    if (oldCode != credential.beaconCode) {
-      await BleAdvertiser.instance.stop();
-      await BleAdvertiser.instance.start(credential.beaconCode);
-      _advertising = true;
-    }
-
-    if (mounted) {
-      setState(() {
-        _credential = credential;
-        _error = null;
-      });
-    }
-  }
-
-  Future<void> _loadAttendance() async {
-    final sessionId = _sessionId;
-    if (sessionId == null) return;
-
-    try {
-      final records = await ApiClient.instance.getAttendance(sessionId);
-      if (mounted) setState(() => _attendanceRecords = records);
-    } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    }
-  }
-
-  Future<void> _stopSession() async {
-    final sessionId = _sessionId;
-    _refreshTimer?.cancel();
-    _clockTimer?.cancel();
-
-    setState(() {
-      _busy = true;
-      _status = 'در حال پایان دادن به جلسه...';
-    });
-
-    try {
-      await BleAdvertiser.instance.stop();
-      _advertising = false;
-      if (sessionId != null) {
-        await ApiClient.instance.stopSession(sessionId);
-      }
-    } catch (error) {
-      _error = error.toString();
-    }
-
-    if (mounted) {
-      setState(() {
-        _sessionId = null;
-        _credential = null;
-        _attendanceRecords = [];
-        _status = 'جلسه پایان یافت.';
-        _busy = false;
-      });
-    }
-  }
-
-  Future<void> _logout() async {
-    if (_sessionId != null) await _stopSession();
-    ApiClient.instance.logout();
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (_) => false,
-    );
-  }
-
-  @override
-  void dispose() {
-    _refreshTimer?.cancel();
-    _clockTimer?.cancel();
-    BleAdvertiser.instance.stop();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final remaining = _credential == null
-        ? 0
-        : _credential!.expiresAt.difference(_now).inSeconds.clamp(0, 999);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('پنل استاد'),
-        actions: [
-          IconButton(
-            tooltip: 'خروج',
-            onPressed: _logout,
-            icon: const Icon(Icons.logout),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(18),
-        children: [
-          _InfoCard(
-            icon: Icons.person,
-            title: 'سلام ${widget.user.displayName}',
-            subtitle: 'حساب استاد آزمایشی',
-          ),
-          const SizedBox(height: 12),
-          _InfoCard(
-            icon: _advertising ? Icons.bluetooth_connected : Icons.bluetooth,
-            title: _advertising ? 'BLE در حال پخش' : 'BLE غیرفعال',
-            subtitle: 'ارسال Broadcast؛ بدون Pair یا اتصال جداگانه',
-            iconColor: _advertising ? Colors.green : Colors.blueGrey,
-          ),
-          const SizedBox(height: 16),
-          if (_sessionId == null)
-            ElevatedButton.icon(
-              onPressed: _busy ? null : _startSession,
-              icon: const Icon(Icons.play_arrow_rounded),
-              label: const Text('شروع حضور و غیاب'),
-            )
-          else ...[
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  children: [
-                    const Text(
-                      'QR کد جلسه فعال',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 14),
-                    if (_credential != null)
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: QrImageView(
-                          data: _credential!.qrPayload,
-                          size: 230,
-                          version: QrVersions.auto,
-                        ),
-                      )
-                    else
-                      const CircularProgressIndicator(),
-                    const SizedBox(height: 14),
-                    Text(
-                      'اعتبار کد فعلی: $remaining ثانیه',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _credential == null
-                          ? 'در انتظار دریافت کد از سرور...'
-                          : 'شناسه موقت BLE: در حال پخش (در QR قرار ندارد)',
-                      style: const TextStyle(fontFamily: 'monospace'),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'QR و کد BLE جداگانه و دوره‌ای عوض می‌شوند. کد BLE داخل QR قرار نمی‌گیرد و باید از بلوتوث دریافت شود.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.black54, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _stopSession,
-              icon: const Icon(Icons.stop_circle_outlined),
-              label: const Text('پایان حضور و غیاب'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _loadAttendance,
-              icon: const Icon(Icons.refresh),
-              label: const Text('به‌روزرسانی فهرست حاضران'),
-            ),
-            const SizedBox(height: 8),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'حاضران ثبت‌شده: ${_attendanceRecords.length}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 8),
-                    if (_attendanceRecords.isEmpty)
-                      const Text('هنوز حضوری ثبت نشده است.')
-                    else
-                      ..._attendanceRecords.map((record) => ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.check_circle, color: Colors.green),
-                            title: Text(record['studentName'] as String? ?? 'دانشجو'),
-                            subtitle: Text(record['registeredAt'] as String? ?? ''),
-                          )),
-                  ],
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 14),
-          _InfoCard(
-            icon: Icons.info_outline,
-            title: _status,
-            subtitle: _error ?? 'جلسه و کدهای موقت توسط سرور آزمایشی مدیریت می‌شوند.',
-            iconColor: _error == null ? Colors.blueGrey : Colors.red,
-          ),
-          if (_busy) ...[
-            const SizedBox(height: 12),
-            const LinearProgressIndicator(),
-          ],
-          const SizedBox(height: 18),
-          const Text(
-            'این صفحه برای نمایش QR روی مانیتور ویندوز یا گوشی استاد مناسب است.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.black54, fontSize: 12),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InfoCard extends StatelessWidget {
-  const _InfoCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    this.iconColor,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final Color? iconColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        leading: Icon(icon, color: iconColor, size: 28),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 5),
-          child: Text(subtitle),
-        ),
-      ),
-    );
-  }
+class TeacherScreen extends StatefulWidget { const TeacherScreen({super.key,required this.user}); final AppUser user; @override State<TeacherScreen> createState()=>_TeacherScreenState(); }
+class _TeacherScreenState extends State<TeacherScreen>{
+ List<Map<String,dynamic>> courses=[]; List<Map<String,dynamic>> sessions=[]; List<Map<String,dynamic>> records=[];
+ Map<String,dynamic>? selectedCourse,selectedSession; SessionCredential? credential; Timer? timer;
+ bool busy=false,advertising=false; String info='';
+ @override void initState(){super.initState();loadCourses();}
+ @override void dispose(){timer?.cancel();BleAdvertiser.instance.stop();super.dispose();}
+ Future<void> loadCourses() async {try{final v=await ApiClient.instance.getCourses();if(mounted)setState(()=>courses=v);}catch(e){message(e.toString());}}
+ void message(String s)=>ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));
+ Future<void> createCourse() async {
+  final title=TextEditingController(),day=TextEditingController(),start=TextEditingController(text:'08:00'),end=TextEditingController(text:'10:00');
+  await showDialog(context:context,builder:(_)=>AlertDialog(title:const Text('تعریف کلاس'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+   TextField(controller:title,decoration:const InputDecoration(labelText:'نام درس / کلاس')),
+   TextField(controller:day,decoration:const InputDecoration(labelText:'روز هفته')),
+   TextField(controller:start,decoration:const InputDecoration(labelText:'ساعت شروع (مثلاً 08:00)')),
+   TextField(controller:end,decoration:const InputDecoration(labelText:'ساعت پایان (مثلاً 10:00)')),
+  ])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('انصراف')),FilledButton(onPressed:()async{try{await ApiClient.instance.createCourse(title:title.text,day:day.text,startTime:start.text,endTime:end.text);if(context.mounted)Navigator.pop(context);await loadCourses();}catch(e){message(e.toString());}},child:const Text('ذخیره'))]}));
+ }
+ Future<void> openCourse(Map<String,dynamic> course) async {setState(()=>selectedCourse=course);await loadSessions();}
+ Future<void> loadSessions() async {final c=selectedCourse;if(c==null)return;try{final v=await ApiClient.instance.getSessions(c['id'] as int);if(mounted)setState(()=>sessions=v);}catch(e){message(e.toString());}}
+ Future<void> startSession() async {
+  final title=TextEditingController(text:'جلسه جدید');
+  final ok=await showDialog<bool>(context:context,builder:(_)=>AlertDialog(title:const Text('جلسه جدید'),content:TextField(controller:title,decoration:const InputDecoration(labelText:'عنوان جلسه')),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('انصراف')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('شروع'))]));
+  if(ok!=true)return;
+  try{final id=await ApiClient.instance.startSession(selectedCourse!['id'] as int,title.text);await openSession({'sessionId':id,'title':title.text,'status':'active'});await loadSessions();}catch(e){message(e.toString());}
+ }
+ Future<void> openSession(Map<String,dynamic> s) async {setState(()=>selectedSession=s);await refreshCredential();await loadRecords();timer?.cancel();timer=Timer.periodic(const Duration(seconds:5),(_)=>refreshCredential());}
+ Future<void> refreshCredential() async {final s=selectedSession;if(s==null||s['status']!='active')return;try{final c=await ApiClient.instance.getCredential(s['sessionId'] as String);if(credential?.beaconCode!=c.beaconCode){await BleAdvertiser.instance.stop();await BleAdvertiser.instance.start(c.beaconCode);advertising=true;}if(mounted)setState(()=>credential=c);}catch(e){if(mounted)setState(()=>info=e.toString());}}
+ Future<void> loadRecords() async {final s=selectedSession;if(s==null)return;try{final v=await ApiClient.instance.getAttendance(s['sessionId'] as String);if(mounted)setState(()=>records=v);}catch(e){message(e.toString());}}
+ Future<void> stopSession() async {final s=selectedSession;if(s==null)return;try{timer?.cancel();await BleAdvertiser.instance.stop();advertising=false;await ApiClient.instance.stopSession(s['sessionId'] as String);setState(()=>selectedSession={...s,'status':'stopped'});await loadSessions();}catch(e){message(e.toString());}}
+ Future<void> removeRecord(Map<String,dynamic> r) async {final s=selectedSession;if(s==null)return;try{await ApiClient.instance.deleteAttendance(s['sessionId'] as String,r['attendanceId'] as int);await loadRecords();}catch(e){message(e.toString());}}
+ Future<void> removeSession(Map<String,dynamic> s) async {final yes=await confirm('حذف جلسه','تمام رکوردهای حضور این جلسه هم حذف می‌شوند. ادامه می‌دهی؟');if(!yes)return;try{await ApiClient.instance.deleteSession(s['sessionId'] as String);if(selectedSession?['sessionId']==s['sessionId']){timer?.cancel();await BleAdvertiser.instance.stop();setState((){selectedSession=null;credential=null;records=[];});}await loadSessions();}catch(e){message(e.toString());}}
+ Future<bool> confirm(String title,String body) async => await showDialog<bool>(context:context,builder:(_)=>AlertDialog(title:Text(title),content:Text(body),actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('انصراف')),FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('حذف'))]))??false;
+ Future<void> logout() async {timer?.cancel();await BleAdvertiser.instance.stop();ApiClient.instance.logout();if(mounted)Navigator.pushAndRemoveUntil(context,MaterialPageRoute(builder:(_)=>const LoginScreen()),(_)=>false);}
+ @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('پنل استاد'),actions:[IconButton(onPressed:logout,icon:const Icon(Icons.logout))]),body:ListView(padding:const EdgeInsets.all(16),children:[
+  Text('سلام ${widget.user.displayName}',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.bold)),
+  const SizedBox(height:12),
+  if(selectedCourse==null)...[
+   Row(children:[const Expanded(child:Text('کلاس‌های من',style:TextStyle(fontWeight:FontWeight.bold,fontSize:18))),FilledButton.icon(onPressed:createCourse,icon:const Icon(Icons.add),label:const Text('کلاس جدید'))]),
+   const SizedBox(height:10),
+   if(courses.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(20),child:Text('هنوز کلاسی تعریف نکرده‌ای.'))),
+   ...courses.map((c)=>Card(child:ListTile(leading:const CircleAvatar(child:Icon(Icons.menu_book)),title:Text(c['title']),subtitle:Text('${c['day']} • ${c['startTime']} تا ${c['endTime']}'),onTap:()=>openCourse(c),trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:()async{if(await confirm('حذف کلاس','جلسه‌ها و حضورهای این کلاس نیز حذف می‌شوند.')){await ApiClient.instance.deleteCourse(c['id'] as int);await loadCourses();}}))))
+  ] else ...[
+   Row(children:[IconButton(onPressed:()=>setState(()=>selectedCourse=null),icon:const Icon(Icons.arrow_back)),Expanded(child:Text(selectedCourse!['title'],style:const TextStyle(fontWeight:FontWeight.bold,fontSize:18))),FilledButton.icon(onPressed:startSession,icon:const Icon(Icons.add),label:const Text('جلسه جدید'))]),
+   Text('${selectedCourse!['day']} • ${selectedCourse!['startTime']} تا ${selectedCourse!['endTime']}'),
+   const SizedBox(height:12),
+   if(sessions.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(16),child:Text('هنوز جلسه‌ای ثبت نشده است.'))),
+   ...sessions.map((s)=>Card(child:ListTile(title:Text(s['title']??'جلسه'),subtitle:Text('${s['status']=='active'?'فعال':'پایان‌یافته'} • ${s['attendanceCount']??0} نفر'),onTap:()=>openSession(s),trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:()=>removeSession(s))))),
+   if(selectedSession!=null)...[
+    const Divider(height:28),
+    Text(selectedSession!['title']??'جلسه انتخاب‌شده',style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold)),
+    if(selectedSession!['status']=='active')...[
+     const SizedBox(height:12),
+     if(credential!=null)Center(child:Container(color:Colors.white,padding:const EdgeInsets.all(12),child:QrImageView(data:credential!.qrPayload,size:220))),
+     const Center(child:Text('QR را دانشجو اسکن کند؛ کد BLE جداگانه پخش می‌شود.')),
+     Text('وضعیت بلوتوث: ${advertising?'در حال پخش':'در انتظار پخش'}',textAlign:TextAlign.center),
+     OutlinedButton.icon(onPressed:stopSession,icon:const Icon(Icons.stop),label:const Text('پایان جلسه'))
+    ],
+    Row(children:[Expanded(child:Text('حاضران: ${records.length}',style:const TextStyle(fontWeight:FontWeight.bold))),IconButton(onPressed:loadRecords,icon:const Icon(Icons.refresh))]),
+    ...records.map((r)=>ListTile(leading:const Icon(Icons.check_circle,color:Colors.green),title:Text(r['studentName']??''),subtitle:Text('${r['studentNumber']??''} • ${r['registeredAt']??''}'),trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:()=>removeRecord(r))))
+   ]
+  ],
+  if(info.isNotEmpty)Text(info,style:const TextStyle(color:Colors.red))
+ ]));
 }
