@@ -1,0 +1,93 @@
+```gitignore
+# =====================================
+# GENERAL
+# =====================================
+
+*.log
+*.swp
+.DS_Store
+.atom/
+.history
+.svn/
+
+# =====================================
+# BACKEND - DJANGO / PYTHON
+# =====================================
+
+# Python cache
+backend/__pycache__/
+backend/**/*.py[cod]
+backend/**/*.class
+
+# Virtual environments
+backend/venv/
+backend/.venv/
+backend/env/
+
+# Environment variables
+backend/.env
+backend/**/.env
+
+# Database
+backend/db.sqlite3
+backend/**/*.sqlite3
+
+# Django generated files
+backend/staticfiles/
+backend/media/
+
+# =====================================
+# MOBILE - FLUTTER / DART
+# =====================================
+
+# Dart
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/.pub-cache/
+mobile/.pub/
+mobile/**/doc/api/
+
+# Flutter build
+mobile/build/
+mobile/coverage/
+
+# Flutter generated files
+mobile/**/*.g.dart
+mobile/**/*.freezed.dart
+
+# iOS
+mobile/ios/Flutter/.last_build_id
+mobile/ios/Flutter/Generated.xcconfig
+mobile/ios/Flutter/flutter_export_environment.sh
+
+# Android build
+mobile/android/app/debug/
+mobile/android/app/profile/
+mobile/android/app/release/
+
+# =====================================
+# IDE
+# =====================================
+
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.swiftpm/
+
+# =====================================
+# SYMBOLICATION / OBFUSCATION
+# =====================================
+
+*.symbols
+app.*.symbols
+app.*.map.json
+
+# =====================================
+# OTHER
+# =====================================
+
+migrate_working_dir/
+```
