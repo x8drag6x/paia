@@ -5,85 +5,93 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import Attendance, AttendanceSession, UserProfile
+from .models import Attendance, AttendanceDeviceLock, AttendanceSession, Course, UserProfile
 
 
 class AttendanceApiTests(TestCase):
     def setUp(self):
         User = get_user_model()
-        self.teacher = User.objects.create_user(
-            username="teacher", password="teacher123", first_name="استاد آزمایشی"
-        )
-        self.student = User.objects.create_user(
-            username="student", password="student123", first_name="دانشجوی آزمایشی"
-        )
+        self.teacher = User.objects.create_user(username="teacher", password="teacher123", first_name="استاد آزمایشی")
         UserProfile.objects.create(user=self.teacher, role=UserProfile.Role.TEACHER)
-        UserProfile.objects.create(user=self.student, role=UserProfile.Role.STUDENT)
-        self.teacher_client = APIClient()
-        self.student_client = APIClient()
-        self._login(self.teacher_client, "teacher", "teacher123")
-        self._login(self.student_client, "student", "student123")
-
-    def _login(self, client, username, password):
-        response = client.post(
-            "/api/auth/login",
-            {"username": username, "password": password},
-            format="json",
-        )
+        self.client = APIClient()
+        response = self.client.post("/api/auth/login", {"username": "teacher", "password": "teacher123"}, format="json")
         self.assertEqual(response.status_code, 200)
-        client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['token']}")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['token']}")
+        self.course = Course.objects.create(teacher=self.teacher, title="ریاضی", day="شنبه", start_time="08:00", end_time="10:00")
 
-    def test_teacher_starts_session_and_student_attends_once(self):
-        start = self.teacher_client.post("/api/teacher/sessions/start", {}, format="json")
-        self.assertEqual(start.status_code, 201)
-        session_id = start.data["sessionId"]
+    def start_session(self):
+        response = self.client.post("/api/teacher/sessions/start", {"courseId": self.course.id, "title": "جلسه اول"}, format="json")
+        self.assertEqual(response.status_code, 201)
+        return response.data["sessionId"]
 
-        credential_response = self.teacher_client.get(
-            f"/api/teacher/sessions/{session_id}/credential"
-        )
-        self.assertEqual(credential_response.status_code, 200)
-        credential = credential_response.data["credential"]
+    def credential(self, session_id):
+        response = self.client.get(f"/api/teacher/sessions/{session_id}/credential")
+        self.assertEqual(response.status_code, 200)
+        return response.data["credential"]
 
-        payload = {
+    def guest_payload(self, session_id, credential, device="device-001", student_number="401123"):
+        return {
             "sessionId": session_id,
             "qrToken": credential["qrToken"],
             "beaconCode": credential["beaconCode"],
+            "studentName": "دانشجوی آزمایشی",
+            "studentNumber": student_number,
+            "deviceId": device,
         }
-        first = self.student_client.post("/api/attendance", payload, format="json")
-        second = self.student_client.post("/api/attendance", payload, format="json")
 
+    def test_teacher_creates_course_and_keeps_stopped_session(self):
+        session_id = self.start_session()
+        stop = self.client.post(f"/api/teacher/sessions/{session_id}/stop", {}, format="json")
+        self.assertEqual(stop.status_code, 200)
+        sessions = self.client.get(f"/api/teacher/courses/{self.course.id}/sessions")
+        self.assertEqual(sessions.status_code, 200)
+        self.assertEqual(len(sessions.data["sessions"]), 1)
+        self.assertEqual(sessions.data["sessions"][0]["status"], "stopped")
+
+    def test_guest_student_attends_without_account_and_cannot_repeat(self):
+        session_id = self.start_session()
+        credential = self.credential(session_id)
+        first = self.client.post("/api/attendance", self.guest_payload(session_id, credential), format="json")
+        second = self.client.post("/api/attendance", self.guest_payload(session_id, credential), format="json")
         self.assertEqual(first.status_code, 201)
         self.assertEqual(second.status_code, 409)
         self.assertEqual(Attendance.objects.filter(session_id=session_id).count(), 1)
+        self.assertEqual(AttendanceDeviceLock.objects.filter(session_id=session_id).count(), 1)
 
-    def test_student_cannot_start_session(self):
-        response = self.student_client.post(
-            "/api/teacher/sessions/start", {}, format="json"
-        )
-        self.assertEqual(response.status_code, 403)
+    def test_device_lock_remains_after_attendance_record_is_deleted(self):
+        session_id = self.start_session()
+        credential = self.credential(session_id)
+        first = self.client.post("/api/attendance", self.guest_payload(session_id, credential), format="json")
+        self.assertEqual(first.status_code, 201)
+        record = Attendance.objects.get(session_id=session_id)
+        self.client.delete(f"/api/teacher/sessions/{session_id}/attendance/{record.id}")
+        retry = self.client.post("/api/attendance", self.guest_payload(session_id, credential), format="json")
+        self.assertEqual(retry.status_code, 409)
 
-    def test_student_cannot_read_teacher_attendance_list(self):
-        session = AttendanceSession.objects.create(teacher=self.teacher)
-        response = self.student_client.get(
-            f"/api/teacher/sessions/{session.id}/attendance"
-        )
-        self.assertEqual(response.status_code, 403)
+    def test_same_student_number_cannot_register_from_second_device(self):
+        session_id = self.start_session()
+        credential = self.credential(session_id)
+        first = self.client.post("/api/attendance", self.guest_payload(session_id, credential, "phone-a"), format="json")
+        second = self.client.post("/api/attendance", self.guest_payload(session_id, credential, "phone-b"), format="json")
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 409)
 
-    def test_old_credential_is_rejected_after_expiry(self):
-        session = AttendanceSession.objects.create(teacher=self.teacher)
+    def test_expired_credential_is_rejected(self):
+        session_id = self.start_session()
+        session = AttendanceSession.objects.get(pk=session_id)
         session.qr_token = "old-token"
         session.beacon_code = "AABBCCDDEEFF"
         session.credential_expires_at = timezone.now() - timedelta(seconds=1)
         session.save()
-
-        response = self.student_client.post(
-            "/api/attendance",
-            {
-                "sessionId": str(session.id),
-                "qrToken": "old-token",
-                "beaconCode": "AABBCCDDEEFF",
-            },
-            format="json",
-        )
+        response = self.client.post("/api/attendance", {
+            "sessionId": session_id, "qrToken": "old-token", "beaconCode": "AABBCCDDEEFF",
+            "studentName": "Test", "studentNumber": "123", "deviceId": "phone-x",
+        }, format="json")
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(Attendance.objects.filter(session=session).count(), 0)
+
+    def test_student_role_cannot_log_in(self):
+        User = get_user_model()
+        student = User.objects.create_user(username="student", password="student123")
+        UserProfile.objects.create(user=student, role=UserProfile.Role.STUDENT)
+        response = APIClient().post("/api/auth/login", {"username": "student", "password": "student123"}, format="json")
+        self.assertEqual(response.status_code, 403)
