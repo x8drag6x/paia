@@ -25,9 +25,19 @@ class _StudentScreenState extends State<StudentScreen>{
    if(raw==null){setState(()=>status='اسکن لغو شد.');return;}
    final session=ScannedSession.fromRawQr(raw);
    setState(()=>status='QR دریافت شد؛ در حال جست‌وجوی بلوتوث استاد...');
-   final beacon=await BleScanner.instance.waitForBeacon(timeout:const Duration(seconds:18));
-   setState(()=>status='سیگنال دریافت شد؛ در حال ثبت حضور...');
-   await ApiClient.instance.submitGuestAttendance(session:session,beaconCode:beacon.beaconCode,name:name.text.trim(),studentNumber:number.text.trim(),deviceId:await deviceId());
+   final beacons=await BleScanner.instance.findBeacons(timeout:const Duration(seconds:8));
+   setState(()=>status='${beacons.length} سیگنال احتمالی دریافت شد؛ در حال تطبیق با جلسه...');
+   var accepted=false;
+   for(final beacon in beacons){
+    try{
+     await ApiClient.instance.submitGuestAttendance(session:session,beaconCode:beacon.beaconCode,name:name.text.trim(),studentNumber:number.text.trim(),deviceId:await deviceId());
+     accepted=true;
+     break;
+    }on ApiException catch(error){
+     if(error.statusCode!=409)rethrow;
+    }
+   }
+   if(!accepted)throw const ApiException('سیگنال متعلق به این جلسه پیدا نشد. نزدیک استاد بمان و QR جدید را اسکن کن.');
    if(mounted)setState(()=>status='حضور شما با موفقیت ثبت شد. برای این جلسه امکان ثبت مجدد وجود ندارد.');
   }catch(e){if(mounted)setState(()=>status=e.toString());}
   finally{if(mounted)setState(()=>busy=false);}
